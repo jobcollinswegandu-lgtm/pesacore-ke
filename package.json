@@ -1,0 +1,14 @@
+{
+  "name": "pesacore-ke",
+  "version": "1.0.0",
+  "description": "Zero-dependency multi-tenant Kenyan payment reconciliation, KRA eTIMS 16% VAT fiscalization, double-entry ledger, and transactional webhook outbox engine built on Node.js & SQLite.",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "test": "node --test tests/*.test.js"
+  },
+  "keywords": ["mpesa", "daraja", "etims", "kra", "fintech", "kenya", "sqlite", "nodejs", "zero-dependency"],
+  "author": "Jobcollins Kimanthi <gologer.ke@gmail.com>",
+  "license": "MIT",
+  "engines": { "node": ">=22.5.0" }
+}

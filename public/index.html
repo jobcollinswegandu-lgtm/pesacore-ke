@@ -1,0 +1,275 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PesaCore KE — Multi-Tenant Commerce, Reconciliation & eTIMS Engine</title>
+  <style>
+    :root { --bg: #0b1120; --card: #131c31; --text: #f8fafc; --muted: #94a3b8; --green: #22c55e; --amber: #f59e0b; --red: #ef4444; --blue: #38bdf8; --purple: #a855f7; }
+    * { box-sizing: border-box; font-family: system-ui, -apple-system, sans-serif; }
+    body { margin: 0; background: var(--bg); color: var(--text); padding: 20px; }
+    .wrap { max-width: 1320px; margin: 0 auto; }
+    header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 18px; border-bottom: 1px solid #1e293b; padding-bottom: 14px; flex-wrap: wrap; gap: 12px; }
+    h1 { margin: 0; font-size: 1.3rem; color: var(--green); }
+    .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+    .bar input { width: 270px; margin: 0; font-family: monospace; font-size: 0.82rem; }
+    .pill { background: #1e293b; color: var(--blue); padding: 6px 12px; border-radius: 999px; font-size: 0.78rem; font-weight: 600; }
+    .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(170px, 1fr)); gap: 12px; margin-bottom: 18px; }
+    .stat { background: var(--card); padding: 14px; border-radius: 10px; border: 1px solid #1e293b; }
+    .stat small { color: var(--muted); display: block; margin-bottom: 4px; font-size: 0.78rem; }
+    .stat strong { font-size: 1.35rem; }
+    .grid-3 { display: grid; grid-template-columns: repeat(auto-fit, minmax(310px, 1fr)); gap: 16px; margin-bottom: 18px; }
+    .grid-2 { display: grid; grid-template-columns: repeat(auto-fit, minmax(460px, 1fr)); gap: 16px; margin-bottom: 18px; }
+    .card { background: var(--card); padding: 16px; border-radius: 10px; border: 1px solid #1e293b; }
+    h2 { margin-top: 0; font-size: 0.98rem; color: var(--blue); display: flex; justify-content: space-between; align-items: center; }
+    input, select, textarea, button { width: 100%; padding: 8px 10px; margin-bottom: 8px; border-radius: 6px; border: 1px solid #334155; background: #0b1120; color: var(--text); font-size: 0.88rem; }
+    button { background: var(--green); color: #052e16; font-weight: 700; border: none; cursor: pointer; }
+    button.secondary { background: #1e293b; color: var(--text); border: 1px solid #334155; width: auto; margin: 0; padding: 7px 12px; }
+    button.mini { width: auto; padding: 4px 8px; font-size: 0.75rem; margin: 0; background: var(--amber); color: #1c1917; }
+    button:hover { opacity: 0.92; }
+    table { width: 100%; border-collapse: collapse; font-size: 0.82rem; }
+    th, td { text-align: left; padding: 8px; border-bottom: 1px solid #1e293b; }
+    .badge { padding: 3px 8px; border-radius: 999px; font-size: 0.7rem; font-weight: 700; }
+    .MATCHED, .DELIVERED { background: #14532d; color: #86efac; }
+    .UNDERPAID, .OVERPAID, .RETRYING, .PENDING { background: #78350f; color: #fde68a; }
+    .UNCLAIMED, .DEAD_LETTER { background: #7f1d1d; color: #fca5a5; }
+    .audit-item { font-size: 0.79rem; padding: 6px 0; border-bottom: 1px solid #1e293b; color: #cbd5e1; }
+    .audit-tag { color: var(--purple); font-weight: 700; margin-right: 6px; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>PesaCore KE — Multi-Tenant Reconciliation, eTIMS & Webhook Outbox</h1>
+        <small id="tenantBanner" style="color:#94a3b8;">Loading tenant...</small>
+      </div>
+      <div class="bar">
+        <input id="apiKeyInput" value="pk_live_sandbox_demo_key_2026" title="Active Bearer API Key" />
+        <button class="secondary" onclick="refresh()">Switch Key</button>
+        <button class="secondary" onclick="exportCsv()">Export CSV</button>
+      </div>
+    </header>
+
+    <div class="stats">
+      <div class="stat"><small>Expected Invoiced (KES)</small><strong id="statExpected">0</strong></div>
+      <div class="stat"><small>Collected Total (KES)</small><strong id="statCollected">0</strong></div>
+      <div class="stat"><small>Matched Invoices</small><strong id="statMatched">0</strong></div>
+      <div class="stat"><small>eTIMS Fiscalized</small><strong id="statFiscal" style="color:#a855f7;">0</strong></div>
+      <div class="stat"><small>Dead-Letter Webhooks</small><strong id="statDlq" style="color:#f87171;">0</strong></div>
+    </div>
+
+    <div class="grid-3">
+      <div class="card">
+        <h2>1. Simulate Gateway Payment</h2>
+        <select id="payGateway">
+          <option value="DARAJA_STK">M-Pesa Daraja STK Push</option>
+          <option value="PAYSTACK">Paystack Card / Mobile Checkout</option>
+        </select>
+        <input id="stkPhone" placeholder="Phone (e.g. 254712345678)" value="254712345678" />
+        <input id="stkRef" placeholder="Account Ref (e.g. ACC-204)" value="ACC-204" />
+        <input id="stkAmount" type="number" placeholder="Amount (KES)" value="4500" />
+        <button onclick="sendPayment()">Trigger Payment & Auto-Reconcile</button>
+        <div id="stkMsg" style="font-size:0.78rem;color:#94a3b8;"></div>
+      </div>
+
+      <div class="card">
+        <h2>2. Create Tenant Invoice</h2>
+        <input id="invRef" placeholder="Account Ref (e.g. ACC-206)" />
+        <input id="invName" placeholder="Business / Customer Name" />
+        <input id="invPin" placeholder="Customer KRA PIN (e.g. P051...)" />
+        <input id="invAmount" type="number" placeholder="Expected Amount Incl. 16% VAT" />
+        <button onclick="createInvoice()">Create Invoice</button>
+      </div>
+
+      <div class="card">
+        <h2>3. Provision New Merchant Tenant</h2>
+        <input id="mchName" placeholder="Merchant Business Name" />
+        <input id="mchPin" placeholder="Merchant KRA PIN (e.g. P051999888K)" />
+        <input id="mchWebhook" placeholder="Webhook URL (try invalid URL to test DLQ)" value="http://127.0.0" />
+        <button onclick="createTenant()">Create Tenant & Switch API Key</button>
+        <div id="mchMsg" style="font-size:0.76rem;color:#86efac;word-break:break-all;"></div>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>Expected Invoices</h2>
+        <table>
+          <thead><tr><th>ID</th><th>Ref</th><th>Customer</th><th>Paid / Expected</th><th>Status</th></tr></thead>
+          <tbody id="invTable"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>Reconciled Transactions</h2>
+        <table>
+          <thead><tr><th>Receipt</th><th>Gateway</th><th>Ref</th><th>Amount</th><th>Status</th></tr></thead>
+          <tbody id="txTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="grid-2">
+      <div class="card">
+        <h2>
+          <span>Webhook Outbox & Dead-Letter Queue (DLQ)</span>
+          <button class="mini" onclick="flushOutbox()">Flush Retries</button>
+        </h2>
+        <table>
+          <thead><tr><th>Job ID</th><th>Event</th><th>Attempts</th><th>Status</th><th>Action</th></tr></thead>
+          <tbody id="outboxTable"></tbody>
+        </table>
+      </div>
+
+      <div class="card">
+        <h2>KRA eTIMS Fiscalized Tax Invoices (16% VAT)</h2>
+        <table>
+          <thead><tr><th>CU Serial</th><th>Invoice</th><th>Net</th><th>VAT (16%)</th><th>Signature</th></tr></thead>
+          <tbody id="etimsTable"></tbody>
+        </table>
+      </div>
+    </div>
+
+    <div class="card">
+      <h2>Tenant Domain Event & Audit Stream</h2>
+      <div id="auditFeed"></div>
+    </div>
+  </div>
+
+  <script>
+    function authHeaders() {
+      const key = document.getElementById('apiKeyInput').value.trim();
+      return { 'Content-Type': 'application/json', 'Authorization': `Bearer ${key}` };
+    }
+
+    async function refresh() {
+      const res = await fetch('/api/summary', { headers: authHeaders() });
+      const data = await res.json();
+      if (!res.ok) {
+        document.getElementById('tenantBanner').textContent = data.error || 'Auth error';
+        return;
+      }
+
+      document.getElementById('tenantBanner').textContent =
+        `Active Tenant: ${data.merchant.name} (${data.merchant.id}) • KRA PIN: ${data.merchant.kra_pin}`;
+      document.getElementById('statExpected').textContent = data.totalExpected.toLocaleString();
+      document.getElementById('statCollected').textContent = data.totalCollected.toLocaleString();
+      document.getElementById('statMatched').textContent = data.matchedCount;
+      document.getElementById('statFiscal').textContent = data.fiscalizedCount;
+      document.getElementById('statDlq').textContent = data.deadLetterCount;
+
+      document.getElementById('invTable').innerHTML = data.invoices.map(i => `
+        <tr>
+          <td>${i.id}</td>
+          <td><strong>${i.account_ref}</strong></td>
+          <td>${i.customer_name}</td>
+          <td>${i.paid_amount.toLocaleString()} / ${i.expected_amount.toLocaleString()}</td>
+          <td><span class="badge ${i.status}">${i.status}</span></td>
+        </tr>
+      `).join('');
+
+      document.getElementById('txTable').innerHTML = data.transactions.map(t => `
+        <tr>
+          <td><strong>${t.receipt}</strong></td>
+          <td>${t.gateway}</td>
+          <td>${t.account_ref}</td>
+          <td>KES ${t.amount.toLocaleString()}</td>
+          <td><span class="badge ${t.match_status}">${t.match_status}</span></td>
+        </tr>
+      `).join('');
+
+      document.getElementById('outboxTable').innerHTML = data.outboxJobs.map(j => `
+        <tr>
+          <td><code>${j.id}</code></td>
+          <td>${j.event_type}</td>
+          <td>${j.attempts}/${j.max_attempts}</td>
+          <td><span class="badge ${j.status}">${j.status}</span></td>
+          <td><button class="mini" onclick="replayJob('${j.id}')">Replay</button></td>
+        </tr>
+      `).join('');
+
+      document.getElementById('etimsTable').innerHTML = data.etimsReceipts.map(e => `
+        <tr>
+${e.cu_invoice_number}
+${e.invoice_id}
+${e.net_amount.toLocaleString()}
+${e.vat_amount.toLocaleString()}
+${e.signature_hash}
+`).join('');
+document.getElementById('auditFeed').innerHTML = data.auditLogs.map(a => <div class="audit-item"><span class="audit-tag">[${a.event_type}]</span>${a.detail}</div>).join('');
+}
+async function sendPayment() {
+const gateway = document.getElementById('payGateway').value;
+const phone = document.getElementById('stkPhone').value;
+const accountRef = document.getElementById('stkRef').value;
+const amount = Number(document.getElementById('stkAmount').value);
+if (gateway === 'PAYSTACK') {
+const res = await fetch('/api/paystack/webhook', {
+method: 'POST',
+headers: authHeaders(),
+body: JSON.stringify({ accountRef, phone, amountKes: amount })
+});
+const data = await res.json();
+document.getElementById('stkMsg').textContent = data.error || Paystack settled: ${data.reconciliation.transaction.receipt};
+return refresh();
+}
+const res = await fetch('/api/daraja/stkpush', {
+method: 'POST',
+headers: authHeaders(),
+body: JSON.stringify({ phone, accountRef, amount })
+});
+const data = await res.json();
+document.getElementById('stkMsg').textContent = data.ResponseDescription || data.error;
+setTimeout(refresh, 1200);
+}
+async function createInvoice() {
+const accountRef = document.getElementById('invRef').value;
+const customerName = document.getElementById('invName').value;
+const customerPin = document.getElementById('invPin').value;
+const expectedAmount = Number(document.getElementById('invAmount').value);
+await fetch('/api/invoices', {
+method: 'POST',
+headers: authHeaders(),
+body: JSON.stringify({ accountRef, customerName, customerPin, expectedAmount })
+});
+document.getElementById('invRef').value = '';
+document.getElementById('invName').value = '';
+document.getElementById('invPin').value = '';
+document.getElementById('invAmount').value = '';
+refresh();
+}
+async function createTenant() {
+const name = document.getElementById('mchName').value;
+const kraPin = document.getElementById('mchPin').value;
+const webhookUrl = document.getElementById('mchWebhook').value;
+const res = await fetch('/api/tenants', {
+method: 'POST',
+headers: { 'Content-Type': 'application/json' },
+body: JSON.stringify({ name, kraPin, webhookUrl })
+});
+const data = await res.json();
+if (res.ok) {
+document.getElementById('apiKeyInput').value = data.adminKey;
+document.getElementById('mchMsg').textContent = Provisioned! Admin Key: ${data.adminKey} | Read-Only Key: ${data.accountantKey};
+refresh();
+} else {
+document.getElementById('mchMsg').textContent = data.error;
+}
+}
+async function replayJob(id) {
+await fetch(/api/outbox/${id}/replay, { method: 'POST', headers: authHeaders() });
+refresh();
+}
+async function flushOutbox() {
+await fetch('/api/outbox/flush', { method: 'POST', headers: authHeaders() });
+refresh();
+}
+function exportCsv() {
+const key = encodeURIComponent(document.getElementById('apiKeyInput').value.trim());
+window.location.href = /api/export/csv?apiKey=${key};
+}
+refresh();
+
+
+
