@@ -11,6 +11,71 @@ function escapeHtml(val) {
 }
 
 function attachMarketUpgrades(PesaCoreStore) {
+  // Ensure immutable audit_logs table exists
+  PesaCoreStore.prototype.ensureAuditSchema = function () {
+    this.db.exec(`
+      CREATE TABLE IF NOT EXISTS audit_logs (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        merchant_id TEXT NOT NULL,
+        actor_role TEXT NOT NULL,
+        action TEXT NOT NULL,
+        details_json TEXT NOT NULL,
+        created_at TEXT NOT NULL
+      );
+    `);
+  };
+
+  PesaCoreStore.prototype.logAudit = function (merchantId, actorRole, action, details = {}) {
+    this.ensureAuditSchema();
+    this.db.prepare(`
+      INSERT INTO audit_logs (merchant_id, actor_role, action, details_json, created_at)
+      VALUES (?, ?, ?, ?, ?)
+    `).run(merchantId, actorRole || 'SYSTEM', action, JSON.stringify(details), new Date().toISOString());
+  };
+
+  PesaCoreStore.prototype.listAuditLogs = function (merchantId, limit = 50) {
+    this.ensureAuditSchema();
+    return this.db.prepare(`
+      SELECT id, actor_role, action, details_json, created_at
+      FROM audit_logs
+      WHERE merchant_id = ?
+      ORDER BY id DESC
+      LIMIT ?
+    `).all(merchantId, limit);
+  };
+
+  // White-label tenant branding config (config/tenant.json)
+  PesaCoreStore.prototype.getTenantBranding = function (configPath = path.join(process.cwd(), 'config', 'tenant.json')) {
+    const defaults = {
+      businessName: 'PesaCore Nairobi Merchant Ltd',
+      kraPin: 'P051234567X',
+      paybillOrTill: '522522 (Acc: PESACORE)',
+      supportPhone: '+254 700 000 000',
+      receiptFooter: 'Thank you for your business. Fiscalized via KRA eTIMS.'
+    };
+    try {
+      if (fs.existsSync(configPath)) {
+        return { ...defaults, ...JSON.parse(fs.readFileSync(configPath, 'utf8')) };
+      }
+    } catch {}
+    return defaults;
+  };
+
+  PesaCoreStore.prototype.updateTenantBranding = function (updates = {}, configPath = path.join(process.cwd(), 'config', 'tenant.json')) {
+    const current = this.getTenantBranding(configPath);
+    const next = {
+      businessName: String(updates.businessName || current.businessName).slice(0, 120),
+      kraPin: String(updates.kraPin || current.kraPin).slice(0, 32),
+      paybillOrTill: String(updates.paybillOrTill || current.paybillOrTill).slice(0, 64),
+      supportPhone: String(updates.supportPhone || current.supportPhone).slice(0, 32),
+      receiptFooter: String(updates.receiptFooter || current.receiptFooter).slice(0, 240)
+    };
+    fs.mkdirSync(path.dirname(configPath), { recursive: true });
+    fs.writeFileSync(configPath, JSON.stringify(next, null, 2));
+    return next;
+  };
+
+  // Printable KRA eTIMS Tax Receipt with White-Label Branding
   PesaCoreStore.prototype.renderEtimsReceiptHtml = function (merchantId, cuInvoiceNumber) {
     const row = this.db.prepare(`
       SELECT e.*, m.name AS merchant_name, m.kra_pin AS profile_pin, i.account_ref, i.customer_name
@@ -21,6 +86,9 @@ function attachMarketUpgrades(PesaCoreStore) {
     `).get(merchantId, cuInvoiceNumber);
 
     if (!row) return null;
+    const brand = this.getTenantBranding();
+    const displayName = brand.businessName || row.merchant_name;
+    const displayPin = brand.kraPin || row.merchant_pin || row.profile_pin;
 
     return `<!DOCTYPE html>
 <html lang="en">
@@ -41,8 +109,9 @@ function attachMarketUpgrades(PesaCoreStore) {
 <body>
   <div class="header">
     <div>
-      <h2 style="margin:0;">${escapeHtml(row.merchant_name)}</h2>
-      <div style="font-size:13px;color:#475569;">KRA PIN: <strong>${escapeHtml(row.merchant_pin || row.profile_pin)}</strong></div>
+      <h2 style="margin:0;">${escapeHtml(displayName)}</h2>
+      <div style="font-size:13px;color:#475569;">KRA PIN: <strong>${escapeHtml(displayPin)}</strong> &nbsp;|&nbsp; Paybill/Till: <strong>${escapeHtml(brand.paybillOrTill)}</strong></div>
+      <div style="font-size:12px;color:#64748b;">Tel: ${escapeHtml(brand.supportPhone)}</div>
     </div>
     <div style="text-align:right;">
       <span class="badge">KRA eTIMS FISCALIZED</span>
@@ -68,6 +137,7 @@ function attachMarketUpgrades(PesaCoreStore) {
   <div class="hash">
     <strong>eTIMS Control Signature (SHA-256):</strong><br/>${escapeHtml(row.signature_hash)}
   </div>
+  <p style="font-size:12px;color:#475569;margin-top:12px;text-align:center;">${escapeHtml(brand.receiptFooter)}</p>
   <div class="no-print" style="margin-top:16px;text-align:right;">
     <button onclick="window.print()" style="padding:8px 16px;background:#0f172a;color:#fff;border:none;border-radius:6px;cursor:pointer;">Print / Save PDF</button>
   </div>
@@ -75,7 +145,8 @@ function attachMarketUpgrades(PesaCoreStore) {
 </html>`;
   };
 
-  PesaCoreStore.prototype.createHotBackup = function (backupDir = path.join(process.cwd(), 'data', 'backups')) {
+  // Atomic SQLite Hot Backup + Automatic 7-Snapshot Rotation
+  PesaCoreStore.prototype.createHotBackup = function (backupDir = path.join(process.cwd(), 'data', 'backups'), keepLast = 7) {
     fs.mkdirSync(backupDir, { recursive: true });
     const stamp = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = `pesacore-snapshot-${stamp}-${crypto.randomBytes(2).toString('hex')}.sqlite`;
@@ -83,7 +154,16 @@ function attachMarketUpgrades(PesaCoreStore) {
     const safeSqlPath = fullPath.replace(/'/g, "''");
     this.db.exec(`VACUUM INTO '${safeSqlPath}'`);
     const stats = fs.statSync(fullPath);
-    return { filename, path: fullPath, bytes: stats.size, createdAt: new Date().toISOString() };
+
+    // Rotate older backups beyond keepLast
+    const all = this.listHotBackups(backupDir);
+    if (all.length > keepLast) {
+      for (const old of all.slice(keepLast)) {
+        try { fs.unlinkSync(path.join(backupDir, old.filename)); } catch {}
+      }
+    }
+
+    return { filename, path: fullPath, bytes: stats.size, createdAt: new Date().toISOString(), retained: Math.min(all.length, keepLast) };
   };
 
   PesaCoreStore.prototype.listHotBackups = function (backupDir = path.join(process.cwd(), 'data', 'backups')) {
@@ -99,9 +179,9 @@ function attachMarketUpgrades(PesaCoreStore) {
 
   PesaCoreStore.prototype.seedNairobiDemo = function (merchantId) {
     const samples = [
-      { accountRef: "INV-NRB-101", customerName: "Kilimani Fresh Mart Ltd", customerPin: "P051987654Z", amount: 14500, receipt: "QWE89RT101", phone: "254712345678", gateway: "DARAJA_C2B" },
-      { accountRef: "INV-NRB-102", customerName: "Westlands Logistics Hub", customerPin: "P051443322K", amount: 38200, receipt: "QWE89RT102", phone: "254722987654", gateway: "DARAJA_C2B" },
-      { accountRef: "INV-NRB-103", customerName: "Karen Coffee Roasters", customerPin: "P051778899M", amount: 9600, receipt: "PSK_9928371", phone: "254733112233", gateway: "PAYSTACK" }
+      { accountRef: 'INV-NRB-101', customerName: 'Kilimani Fresh Mart Ltd', customerPin: 'P051987654Z', amount: 14500, receipt: 'QWE89RT101', phone: '254712345678', gateway: 'DARAJA_C2B' },
+      { accountRef: 'INV-NRB-102', customerName: 'Westlands Logistics Hub', customerPin: 'P051443322K', amount: 38200, receipt: 'QWE89RT102', phone: '254722987654', gateway: 'DARAJA_C2B' },
+      { accountRef: 'INV-NRB-103', customerName: 'Karen Coffee Roasters', customerPin: 'P051778899M', amount: 9600, receipt: 'PSK_9928371', phone: '254733112233', gateway: 'PAYSTACK' }
     ];
 
     let seededCount = 0;
@@ -129,22 +209,21 @@ function attachMarketUpgrades(PesaCoreStore) {
       seededCount++;
     }
 
-    // Add 1 realistic unclaimed STK transaction for manual reconciliation demo
     const suspenseReceipt = 'QWE89UNCLM';
     const hasSuspense = this.db.prepare('SELECT receipt FROM transactions WHERE merchant_id = ? AND receipt = ?').get(merchantId, suspenseReceipt);
     if (!hasSuspense && typeof this.recordTransaction === 'function') {
       this.recordTransaction(merchantId, {
-        receipt: suspenseReceipt,
-        accountRef: 'WALKIN-REF-09',
-        phone: '254701554433',
-        amount: 4250,
-        gateway: 'DARAJA_C2B'
-      });
-      seededCount++;
-    }
 
-    return { seededTransactions: seededCount, summary: this.getSummary(merchantId) };
-  };
+receipt: suspenseReceipt,
+accountRef: 'WALKIN-REF-09',
+phone: '254701554433',
+amount: 4250,
+gateway: 'DARAJA_C2B'
+});
+seededCount++;
 }
-
+this.logAudit(merchantId, 'ADMIN', 'DEMO_SEED', { seededTransactions: seededCount });
+return { seededTransactions: seededCount, summary: this.getSummary(merchantId) };
+};
+}
 module.exports = { attachMarketUpgrades };

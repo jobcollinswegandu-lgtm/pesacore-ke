@@ -256,7 +256,25 @@ function createApp(store = new PesaCoreStore(), options = {}) {
         return sendJson(res, 200, { backups: store.listHotBackups() });
       }
 
-      if (req.method === 'POST' && url.pathname === '/api/demo/seed') {
+      if (req.method === 'GET' && url.pathname === '/api/tenant/branding') {
+const ctx = requireTenant(req, res);
+if (!ctx) return;
+return sendJson(res, 200, { branding: store.getTenantBranding() });
+}
+if (req.method === 'POST' && url.pathname === '/api/tenant/branding') {
+const ctx = requireTenant(req, res, 'ADMIN');
+if (!ctx) return;
+const body = await readJson(req);
+const updated = store.updateTenantBranding(body);
+store.logAudit(ctx.merchant_id, ctx.role, 'BRANDING_UPDATED', updated);
+return sendJson(res, 200, { branding: updated });
+}
+if (req.method === 'GET' && url.pathname === '/api/audit-logs') {
+const ctx = requireTenant(req, res, 'ADMIN');
+if (!ctx) return;
+return sendJson(res, 200, { logs: store.listAuditLogs(ctx.merchant_id) });
+}
+if (req.method === 'POST' && url.pathname === '/api/demo/seed') {
         const ctx = requireTenant(req, res, 'ADMIN');
         if (!ctx) return;
         const result = store.seedNairobiDemo(ctx.merchant_id);
