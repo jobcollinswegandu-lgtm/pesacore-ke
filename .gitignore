@@ -3,3 +3,4 @@ data/*.sqlite*
 tests/*.sqlite*
 .env
 .DS_Store
+config/license.json
