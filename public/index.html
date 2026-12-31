@@ -298,6 +298,35 @@ window.location.href = /api/export/csv?apiKey=${key}
     if (r.ok) { alert("White-label receipt branding updated!"); refresh(); }
   }
   loadBranding();
+  async function loadLicenseStatus() {
+    try {
+      const r = await fetch("/api/license/status", { headers: authHeaders() });
+      if (!r.ok) return;
+      const st = await r.json();
+      const b = document.getElementById("licStatusBadge");
+      if (st.active) {
+        b.style.background = "#dcfce7";
+        b.style.color = "#166534";
+        b.textContent = "ACTIVE — " + st.clientName + " (" + st.tier + " · " + st.mode + ")";
+      } else {
+        b.textContent = "EVALUATION MODE — Unactivated";
+      }
+    } catch {}
+  }
+  async function activateNexusLicense() {
+    const licenseKey = document.getElementById("licKeyInput").value.trim();
+    if (!licenseKey) return;
+    const r = await fetch("/api/license/activate", { method: "POST", headers: authHeaders(), body: JSON.stringify({ licenseKey }) });
+    const data = await r.json();
+    if (r.ok && data.ok) {
+      alert("License activated for " + data.clientName + " (" + data.tier + ")");
+      loadLicenseStatus();
+      refresh();
+    } else {
+      alert("Activation failed: " + (data.reason || "Invalid key"));
+    }
+  }
+  loadLicenseStatus();
   async function triggerHotBackup() {
     const res = await fetch("/api/admin/backup", { method: "POST", headers: authHeaders() });
     if (res.ok) {

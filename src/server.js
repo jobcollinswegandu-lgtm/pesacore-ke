@@ -1,3 +1,4 @@
+const { NexusLicenseGuard } = require('./nexus-license-guard');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -254,6 +255,26 @@ function createApp(store = new PesaCoreStore(), options = {}) {
         const ctx = requireTenant(req, res, 'ADMIN');
         if (!ctx) return;
         return sendJson(res, 200, { backups: store.listHotBackups() });
+      }
+
+      const licenseGuard = new NexusLicenseGuard({ productSlug: 'pesacore-ke' });
+      if (req.method === 'GET' && url.pathname === '/api/license/status') {
+        const ctx = requireTenant(req, res);
+        if (!ctx) return;
+        return sendJson(res, 200, await licenseGuard.getStatus());
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/license/activate') {
+        const ctx = requireTenant(req, res, 'ADMIN');
+        if (!ctx) return;
+        const raw = await readRawBody(req);
+        const body = typeof raw === 'string' ? JSON.parse(raw || '{}') : (raw || {});
+        const result = await licenseGuard.activate(body.licenseKey);
+        if (!result.ok) return sendJson(res, 400, result);
+        if (typeof store.logAudit === 'function') {
+          store.logAudit(ctx.merchant_id, 'ADMIN', 'LICENSE_ACTIVATED', { clientName: result.clientName, tier: result.tier });
+        }
+        return sendJson(res, 200, result);
       }
 
       if (req.method === 'GET' && url.pathname === '/api/tenant/branding') {
