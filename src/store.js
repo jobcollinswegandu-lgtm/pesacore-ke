@@ -315,4 +315,7 @@ exportReconciledCsv(merchantId) {
   }
 }
 
+const { attachMarketUpgrades } = require("./extensions");
+attachMarketUpgrades(PesaCoreStore);
+
 module.exports = { PesaCoreStore };

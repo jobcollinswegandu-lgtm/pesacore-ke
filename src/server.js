@@ -222,6 +222,47 @@ function createApp(store = new PesaCoreStore(), options = {}) {
         return sendJson(res, 200, { processed });
       }
 
+      if (req.method === 'GET' && url.pathname.startsWith('/api/receipts/') && url.pathname.endsWith('/print')) {
+        const ctx = requireTenant(req, res);
+        if (!ctx) return;
+        const cuInvoice = decodeURIComponent(url.pathname.slice('/api/receipts/'.length, -'/print'.length));
+        const html = store.renderEtimsReceiptHtml(ctx.merchant_id, cuInvoice);
+        if (!html) return sendJson(res, 404, { error: 'eTIMS receipt not found' });
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        return res.end(html);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/export/csv') {
+        const ctx = requireTenant(req, res);
+        if (!ctx) return;
+        const csv = store.exportReconciledCsv(ctx.merchant_id);
+        res.writeHead(200, {
+          'Content-Type': 'text/csv; charset=utf-8',
+          'Content-Disposition': 'attachment; filename="pesacore-reconciled.csv"'
+        });
+        return res.end(csv);
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/admin/backup') {
+        const ctx = requireTenant(req, res, 'ADMIN');
+        if (!ctx) return;
+        const snapshot = store.createHotBackup();
+        return sendJson(res, 201, snapshot);
+      }
+
+      if (req.method === 'GET' && url.pathname === '/api/admin/backups') {
+        const ctx = requireTenant(req, res, 'ADMIN');
+        if (!ctx) return;
+        return sendJson(res, 200, { backups: store.listHotBackups() });
+      }
+
+      if (req.method === 'POST' && url.pathname === '/api/demo/seed') {
+        const ctx = requireTenant(req, res, 'ADMIN');
+        if (!ctx) return;
+        const result = store.seedNairobiDemo(ctx.merchant_id);
+        return sendJson(res, 200, result);
+      }
+
       if (req.method === 'GET') {
         const safePath = url.pathname === '/' ? 'index.html' : url.pathname.replace(/^\/+/, '');
         const filePath = path.join(publicDir, safePath);

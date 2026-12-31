@@ -1,0 +1,25 @@
+{
+  "invoices": [
+    {
+      "id": "INV-1001",
+      "accountRef": "ACC-204",
+      "customerName": "Wanjiku Enterprises",
+      "phone": "254712345678",
+      "expectedAmount": 4500,
+      "paidAmount": 0,
+      "status": "PENDING",
+      "createdAt": "2026-12-30T07:02:24.489Z"
+    },
+    {
+      "id": "INV-1002",
+      "accountRef": "ACC-205",
+      "customerName": "Kiprop Hardware",
+      "phone": "254722987654",
+      "expectedAmount": 12000,
+      "paidAmount": 0,
+      "status": "PENDING",
+      "createdAt": "2026-12-30T07:02:24.489Z"
+    }
+  ],
+  "transactions": []
+}

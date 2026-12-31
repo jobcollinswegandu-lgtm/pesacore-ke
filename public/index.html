@@ -48,6 +48,8 @@
         <input id="apiKeyInput" value="pk_live_sandbox_demo_key_2026" title="Active Bearer API Key" />
         <button class="secondary" onclick="refresh()">Switch Key</button>
         <button class="secondary" onclick="exportCsv()">Export CSV</button>
+    <button onclick="seedNairobiDemo()" style="background:#0f766e;color:#fff;border:none;padding:8px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">Seed Nairobi Demo</button>
+    <button onclick="triggerHotBackup()" style="background:#1e293b;color:#fff;border:none;padding:8px 12px;border-radius:6px;cursor:pointer;margin-left:6px;">SQLite Snapshot</button>
       </div>
     </header>
 
@@ -191,7 +193,7 @@
 
       document.getElementById('etimsTable').innerHTML = data.etimsReceipts.map(e => `
         <tr>
-${e.cu_invoice_number}
+<a href="/api/receipts/${encodeURIComponent(e.cu_invoice_number)}/print?apiKey=${encodeURIComponent(document.getElementById('apiKeyInput').value.trim())}" target="_blank" style="color:#0f766e;font-weight:600;text-decoration:underline;">${e.cu_invoice_number} (Print)</a>
 ${e.invoice_id}
 ${e.net_amount.toLocaleString()}
 ${e.vat_amount.toLocaleString()}
@@ -267,7 +269,18 @@ refresh();
 }
 function exportCsv() {
 const key = encodeURIComponent(document.getElementById('apiKeyInput').value.trim());
-window.location.href = /api/export/csv?apiKey=${key};
+window.location.href = /api/export/csv?apiKey=${key}
+  async function seedNairobiDemo() {
+    const res = await fetch("/api/demo/seed", { method: "POST", headers: authHeaders() });
+    if (res.ok) refresh();
+  }
+  async function triggerHotBackup() {
+    const res = await fetch("/api/admin/backup", { method: "POST", headers: authHeaders() });
+    if (res.ok) {
+      const snap = await res.json();
+      alert("SQLite Hot Snapshot created: " + snap.filename + " (" + snap.bytes + " bytes)");
+    }
+  };
 }
 refresh();
 
