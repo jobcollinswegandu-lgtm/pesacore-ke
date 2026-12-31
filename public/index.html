@@ -274,6 +274,30 @@ window.location.href = /api/export/csv?apiKey=${key}
     const res = await fetch("/api/demo/seed", { method: "POST", headers: authHeaders() });
     if (res.ok) refresh();
   }
+  async function loadBranding() {
+    try {
+      const r = await fetch("/api/tenant/branding", { headers: authHeaders() });
+      if (!r.ok) return;
+      const { branding } = await r.json();
+      document.getElementById("brandName").value = branding.businessName || "";
+      document.getElementById("brandPin").value = branding.kraPin || "";
+      document.getElementById("brandPaybill").value = branding.paybillOrTill || "";
+      document.getElementById("brandPhone").value = branding.supportPhone || "";
+      document.getElementById("brandFooter").value = branding.receiptFooter || "";
+    } catch {}
+  }
+  async function saveBranding() {
+    const payload = {
+      businessName: document.getElementById("brandName").value,
+      kraPin: document.getElementById("brandPin").value,
+      paybillOrTill: document.getElementById("brandPaybill").value,
+      supportPhone: document.getElementById("brandPhone").value,
+      receiptFooter: document.getElementById("brandFooter").value
+    };
+    const r = await fetch("/api/tenant/branding", { method: "POST", headers: authHeaders(), body: JSON.stringify(payload) });
+    if (r.ok) { alert("White-label receipt branding updated!"); refresh(); }
+  }
+  loadBranding();
   async function triggerHotBackup() {
     const res = await fetch("/api/admin/backup", { method: "POST", headers: authHeaders() });
     if (res.ok) {
