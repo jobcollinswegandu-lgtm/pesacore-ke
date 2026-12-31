@@ -264,9 +264,9 @@ return sendJson(res, 200, { branding: store.getTenantBranding() });
 if (req.method === 'POST' && url.pathname === '/api/tenant/branding') {
 const ctx = requireTenant(req, res, 'ADMIN');
 if (!ctx) return;
-const body = await readJson(req);
+const body = JSON.parse((await readRawBody(req)) || "{}");
 const updated = store.updateTenantBranding(body);
-store.logAudit(ctx.merchant_id, ctx.role, 'BRANDING_UPDATED', updated);
+store.logAudit(ctx.merchant_id, 'ADMIN', 'BRANDING_UPDATED', updated);
 return sendJson(res, 200, { branding: updated });
 }
 if (req.method === 'GET' && url.pathname === '/api/audit-logs') {

@@ -12,39 +12,17 @@ function escapeHtml(val) {
 
 function attachMarketUpgrades(PesaCoreStore) {
   // Ensure immutable audit_logs table exists
-  PesaCoreStore.prototype.ensureAuditSchema = function () {
-    this.db.exec(`
-      CREATE TABLE IF NOT EXISTS audit_logs (
-        id INTEGER PRIMARY KEY AUTOINCREMENT,
-        merchant_id TEXT NOT NULL,
-        actor_role TEXT NOT NULL,
-        action TEXT NOT NULL,
-        details_json TEXT NOT NULL,
-        created_at TEXT NOT NULL
-      );
-    `);
-  };
-
   PesaCoreStore.prototype.logAudit = function (merchantId, actorRole, action, details = {}) {
-    this.ensureAuditSchema();
-    this.db.prepare(`
-      INSERT INTO audit_logs (merchant_id, actor_role, action, details_json, created_at)
-      VALUES (?, ?, ?, ?, ?)
-    `).run(merchantId, actorRole || 'SYSTEM', action, JSON.stringify(details), new Date().toISOString());
+    const detailStr = typeof details === "string" ? details : `[${actorRole || "ADMIN"}] ${JSON.stringify(details)}`;
+    this.db.prepare("INSERT INTO audit_logs (merchant_id, event_type, detail, created_at) VALUES (?, ?, ?, ?)")
+      .run(merchantId, action, detailStr, new Date().toISOString());
   };
 
   PesaCoreStore.prototype.listAuditLogs = function (merchantId, limit = 50) {
-    this.ensureAuditSchema();
-    return this.db.prepare(`
-      SELECT id, actor_role, action, details_json, created_at
-      FROM audit_logs
-      WHERE merchant_id = ?
-      ORDER BY id DESC
-      LIMIT ?
-    `).all(merchantId, limit);
+    return this.db.prepare("SELECT id, event_type, detail, created_at FROM audit_logs WHERE merchant_id = ? ORDER BY id DESC LIMIT ?")
+      .all(merchantId, limit);
   };
 
-  // White-label tenant branding config (config/tenant.json)
   PesaCoreStore.prototype.getTenantBranding = function (configPath = path.join(process.cwd(), 'config', 'tenant.json')) {
     const defaults = {
       businessName: 'PesaCore Nairobi Merchant Ltd',
